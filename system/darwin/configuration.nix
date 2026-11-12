@@ -53,12 +53,39 @@ in
       trusted-users = [ "root" ];
       sandbox = true;
     };
+    buildMachines = lib.mkForce [
+      {
+        hostName = "rosetta-builder";
+        protocol = "ssh-ng";
+        systems = [ "aarch64-linux" "x86_64-linux" ];
+        maxJobs = 7;
+        supportedFeatures = [ "benchmark" "kvm" "nixos-test" ];
+      } 
+      {
+        hostName = "rosetta-builder-heavy"; 
+        protocol = "ssh-ng";
+        systems = [ "aarch64-linux" "x86_64-linux" ];
+        maxJobs = 2;
+        supportedFeatures = [ "big-parallel" ];
+        mandatoryFeatures = [ "big-parallel" ];
+      }
+    ];
   };
   ids.uids.nixbld = 3000;
   nix-rosetta-builder = {
     onDemand = true;
-    memory = "16GiB";
+    memory = "20GiB";
   };
+  environment.etc."ssh/ssh_config.d/101-rosetta-builder-heavy.conf".text = ''
+    Host "rosetta-builder-heavy"
+      GlobalKnownHostsFile "/var/lib/rosetta-builder/ssh_known_hosts"
+      Hostname localhost
+      HostKeyAlias "rosetta-builder-key"
+      Port "${builtins.toString config.nix-rosetta-builder.port}"
+      StrictHostKeyChecking yes
+      User "builder"
+      IdentityFile "/var/lib/rosetta-builder/ssh_user_ed25519_key"
+  '';
 
   # Create /etc/zshrc that loads the nix-darwin environment.
   programs.zsh.enable = true;  # default shell on catalina
