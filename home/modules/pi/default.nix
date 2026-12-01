@@ -1,93 +1,96 @@
 { config, pkgs, lib, agent-sandbox, ... }:
-
 let
+  cfg = config.programs.pi;
   pi = import ./package.nix { inherit pkgs; };
-  isabelle = pkgs.isabelle-with-mcp;
-  pideMcp = isabelle.pideMcp;
-  emptyJson = pkgs.writeText "pi-empty-settings.json" "{}";
-  meridianEnabled = config.services.meridian.enable;
-  isabelleUserHome = "${config.home.homeDirectory}/.local/state/pi/isabelle-sandboxed";
+  isabelle = pkgs.isabelle-with-pide-ai;
   piSandboxed = import ./sandbox.nix {
-    inherit pkgs pi agent-sandbox meridianEnabled;
+    inherit pkgs pi agent-sandbox;
+    meridianEnabled = cfg.meridian.enable;
     inherit (config.home) homeDirectory;
     inherit (config.xdg) configHome;
   };
-in
-{
-  home.packages = [ pi piSandboxed ];
-  home.sessionPath = lib.mkBefore [ "${config.home.profileDirectory}/bin" ];
-
-  home.file = {
-    ".pi/agent/skills/isabelle-pide-mcp".source = "${pideMcp.src}/.agents/skills";
-    ".local/state/pi/sandboxed/skills/isabelle-pide-mcp".source = "${pideMcp.src}/.agents/skills";
-    ".local/state/pi/isabelle-sandboxed/.isabelle/Isabelle${isabelle.version}-pi-sandboxed/etc/settings".text = ''
-      # Keep Isabelle's temporary files inside its dedicated sandbox state.
-      ISABELLE_TMP_PREFIX="$USER_HOME/tmp"
-    '';
-    ".local/state/pi/sandboxed/mcp.json".text = builtins.toJSON {
-      mcpServers.isabelle-pide-mcp = {
-        command = "${isabelle}/bin/isabelle";
-        args = [ "pide_mcp" ];
-        env = {
-          ISABELLE_IDENTIFIER = "Isabelle${isabelle.version}-pi-sandboxed";
-          # Isabelle derives its user settings/heaps directory from USER_HOME.
-          # Do not share writable Isabelle settings with unsandboxed processes.
-          USER_HOME = isabelleUserHome;
-          # The JVM otherwise uses a macOS host temp directory denied by the sandbox.
-          JDK_JAVA_OPTIONS = "-Djava.io.tmpdir=\${TMPDIR}";
-        };
-        exposure = "direct";
-        timeout = 600;
-      };
+  server = {
+    command = "${isabelle}/bin/isabelle";
+    args = [ "pide_mcp" "-p" (toString cfg.isabelle.port) ];
+    env.ISABELLE_IDENTIFIER = "Isabelle${isabelle.version}-pi";
+    exposure = "direct";
+    timeout = 600;
+  };
+  emptyJson = pkgs.writeText "pi-empty-settings.json" "{}";
+in {
+  options.programs.pi = {
+    enable = lib.mkEnableOption "the Pi coding agent";
+    sandbox.enable = lib.mkEnableOption "the separate pi-sandboxed launcher (without Isabelle)";
+    meridian.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = config.services.meridian.enable or false;
+      defaultText = lib.literalExpression "config.services.meridian.enable or false";
+      description = "Enable Pi's Meridian integration, including in pi-sandboxed when installed.";
     };
-  } // lib.optionalAttrs meridianEnabled {
-    ".pi/agent/extensions/meridian-session-affinity.ts".source = ./meridian-session-affinity.ts;
-    ".local/state/pi/sandboxed/extensions/meridian-session-affinity.ts".source = ./meridian-session-affinity.ts;
-    ".local/state/pi/sandboxed/models.json".source =
-      config.lib.file.mkOutOfStoreSymlink "${config.xdg.configHome}/pi/meridian-models.json";
+    isabelle.enable = lib.mkEnableOption "Isabelle skills, MCP server and PIDE AI CLI for non-sandboxed Pi";
+    isabelle.port = lib.mkOption {
+      type = lib.types.port;
+      default = 41235;
+      description = "Local port shared by Pi's Isabelle MCP server and pide_ai_cli.";
+    };
   };
 
-  # Pi writes preferences and MCP settings itself, so keep these files mutable.
-  home.activation.piConfiguration = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
-    if [[ -z "''${DRY_RUN:-}" ]]; then
-      mkdir -p "$HOME/.pi/agent" ${lib.escapeShellArg isabelleUserHome}
+  config = lib.mkIf cfg.enable {
+    home.packages = [ pi ] ++ lib.optional cfg.sandbox.enable piSandboxed
+      ++ lib.optionals cfg.isabelle.enable [ isabelle isabelle.pideAiCli ];
+    home.sessionVariables = lib.optionalAttrs cfg.isabelle.enable {
+      PIDE_AI_PORT = toString cfg.isabelle.port;
+    };
+    home.sessionPath = lib.mkBefore [ "${config.home.profileDirectory}/bin" ];
+    home.file = lib.mkMerge [
+      (lib.mkIf cfg.isabelle.enable {
+        ".pi/agent/skills/isabelle-pide-ai".source = isabelle.pideAi.skills;
+      })
+      (lib.mkIf cfg.meridian.enable {
+        ".pi/agent/extensions/meridian-session-affinity.ts".source = ./meridian-session-affinity.ts;
+      })
+      (lib.mkIf (cfg.meridian.enable && cfg.sandbox.enable) {
+        ".local/state/pi/sandboxed/extensions/meridian-session-affinity.ts".source = ./meridian-session-affinity.ts;
+        ".local/state/pi/sandboxed/models.json".source =
+          config.lib.file.mkOutOfStoreSymlink "${config.xdg.configHome}/pi/meridian-models.json";
+      })
+    ];
 
-      merge_pi_config() {
-        local file="$1" source="$1" tmp
-        shift
-        [[ -e "$source" ]] || source=${emptyJson}
-        tmp=$(mktemp "$file.XXXXXX")
-        if ${pkgs.jq}/bin/jq "$@" "$source" > "$tmp"; then
-          chmod 600 "$tmp"
-          mv -f "$tmp" "$file"
-        else
-          rm -f "$tmp"
-          return 1
-        fi
-      }
+    # Pi edits these files itself. Merge only the keys this module owns.
+    home.activation.piConfiguration = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+      if [[ -z "''${DRY_RUN:-}" ]]; then
+        mkdir -p "$HOME/.pi/agent"
+        merge_pi_config() {
+          local file="$1" source="$1" tmp
+          shift
+          [[ -e "$source" ]] || source=${emptyJson}
+          tmp=$(mktemp "$file.XXXXXX")
+          if ${pkgs.jq}/bin/jq "$@" "$source" > "$tmp"; then
+            chmod 600 "$tmp"
+            mv -f "$tmp" "$file"
+          else
+            rm -f "$tmp"
+            return 1
+          fi
+        }
 
-      # Selected extensions now load through the composed launcher. Remove old
-      # managed entries while preserving unrelated user packages and settings.
-      merge_pi_config "$HOME/.pi/agent/settings.json" '
-        def packageSource: if type == "string" then . else .source // "" end;
-        .packages = (
-          ((.packages // []) | map(select(
+        # Selected extensions are already loaded by the composed launcher.
+        merge_pi_config "$HOME/.pi/agent/settings.json" '
+          def packageSource: if type == "string" then . else .source // "" end;
+          .packages = ((.packages // []) | map(select(
             (packageSource | test("^(npm:)?pi-mcp-(extension|adapter)(@|$)|^(npm:)?pi-subagents(@|$)|/pi-subagents$")) | not
           )))
-        )
-      '
-
-      merge_pi_config "$HOME/.pi/agent/mcp.json" \
-        --arg command ${lib.escapeShellArg "${isabelle}/bin/isabelle"} \
-        --arg identifier ${lib.escapeShellArg "Isabelle${isabelle.version}-pi"} '
-          .mcpServers["isabelle-pide-mcp"] = {
-            command: $command,
-            args: ["pide_mcp"],
-            env: { ISABELLE_IDENTIFIER: $identifier },
-            exposure: "direct",
-            timeout: 600
-          }
         '
-    fi
-  '';
+        ${if cfg.isabelle.enable then ''
+          merge_pi_config "$HOME/.pi/agent/mcp.json" \
+            --argjson server ${lib.escapeShellArg (builtins.toJSON server)} \
+            '.mcpServers["isabelle-pide-mcp"] = $server'
+        '' else ''
+          if [[ -e "$HOME/.pi/agent/mcp.json" ]]; then
+            merge_pi_config "$HOME/.pi/agent/mcp.json" 'del(.mcpServers["isabelle-pide-mcp"])'
+          fi
+        ''}
+      fi
+    '';
+  };
 }

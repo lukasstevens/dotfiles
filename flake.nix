@@ -10,7 +10,6 @@
     nix-packages = {
       url = "path:./inputs/nix-packages";
       inputs.nixpkgs.follows = "nixpkgs";
-      inputs.nixpkgs-unstable.follows = "nixpkgs-unstable";
     };
 
     agent-sandbox = {
@@ -30,6 +29,11 @@
 
     nix-rosetta-builder = {
       url = "github:cpick/nix-rosetta-builder";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+
+    microvm = {
+      url = "github:microvm-nix/microvm.nix";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -61,6 +65,36 @@
           plugins = [ prev.rofi-emoji ];
         };
       };
+
+      workspaceOutputs = hostSystem:
+        let
+          host = nixpkgs.legacyPackages.${hostSystem};
+          system = if host.stdenv.isDarwin then "aarch64-linux" else hostSystem;
+          guest = nixpkgs.lib.nixosSystem {
+            inherit system;
+            modules = [
+              inputs.microvm.nixosModules.microvm
+              home-manager.nixosModules.home-manager
+              ./system/vm/default.nix
+              ./system/vm/profiles/pi.nix
+              {
+                nixpkgs.overlays = [ inputs.nix-packages.overlays.default ];
+                nix.registry.nixpkgs.flake = nixpkgs;
+                microvm.vmHostPackages = host;
+              }
+            ];
+          };
+          vm = guest.config.microvm;
+        in {
+          pi-vm-store = vm.storeDisk;
+          pi-vm = host.callPackage ./pkgs/workspace-vm {
+            launcherName = "pi-vm";
+            sessionAlias = "pi";
+            contract = guest.config.system.build.workspaceContract;
+            runner = guest.config.system.build.workspaceRunner;
+            storeDisk = vm.storeDisk;
+          };
+        };
 
       mkHomeManager = { hostname, extraHomeConfigurations }: {
         home-manager = {
@@ -108,6 +142,8 @@
           ] ++ extraConfigurations;
         };
     in {
+      packages = nixpkgs.lib.genAttrs [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ] workspaceOutputs;
+
       devShells = nixpkgs.lib.genAttrs
         [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ]
         (system:

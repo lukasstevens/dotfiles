@@ -1,5 +1,5 @@
 { pkgs, ... }:
 
 {
-  home.packages = [ pkgs.isabelle-with-mcp ];
+  home.packages = [ pkgs.isabelle-with-pide-ai ];
 }

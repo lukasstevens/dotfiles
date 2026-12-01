@@ -10,9 +10,16 @@ in
     ./modules/isabelle
     ./modules/meridian
     ./modules/pi
+    ./modules/workspace-vm
     ./modules/vim
     ./modules/zsh
   ];
+
+  programs.pi = {
+    enable = true;
+    sandbox.enable = true;
+    isabelle.enable = true;
+  };
 
   home.packages = with pkgs; [
     rename

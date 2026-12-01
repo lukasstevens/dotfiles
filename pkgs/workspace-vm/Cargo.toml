@@ -1,0 +1,15 @@
+[package]
+name = "workspace-vm"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+clap = { version = "4", features = ["derive", "env"] }
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "sqlite-unbundled", "macros", "migrate"] }
+tokio = { version = "1", features = ["rt", "macros", "process", "time"] }
+rustix = { version = "1", features = ["process"] }
+service-manager = { version = "0.11", default-features = false }
+tempfile = "3"
