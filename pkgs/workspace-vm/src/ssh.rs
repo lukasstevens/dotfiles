@@ -5,7 +5,10 @@ use std::{
     os::unix::net::UnixStream,
 };
 
+// Runtime files in the generation directory.
 pub const SOCKET_NAME: &str = "ssh.sock";
+const PORT_FORWARD_CONTROL_SOCKET: &str = "port-fwds.sock";
+const PORT_FORWARD_LOG: &str = "port-fwds.log";
 pub const HOST_ALIAS: &str = "workspace";
 const CLIENT_KEY: &str = "client";
 const KNOWN_HOSTS: &str = "known_hosts";
@@ -91,11 +94,16 @@ fn copy_stream(
     Ok(())
 }
 
-pub fn proxy(state: &State, workspace: &Workspace, generation_id: i64) -> Result<()> {
+pub fn proxy(state: &State, workspace: &Workspace, generation_id: i64, tunnel: bool) -> Result<()> {
     // Also hold the lease in the SSH transport. If the launcher dies but its
     // SSH child remains connected, the reaper still sees a live session.
-    let lease = state.session_lock(workspace.id)?;
-    lease.lock_shared()?;
+    let _lease = if tunnel {
+        None
+    } else {
+        let lease = state.session_lock(workspace.id)?;
+        lease.lock_shared()?;
+        Some(lease)
+    };
     if cfg!(target_os = "macos") {
         let stream =
             UnixStream::connect(state.gen_dir(workspace.id, generation_id).join(SOCKET_NAME))?;
@@ -119,19 +127,95 @@ pub fn run_session(
     generation_id: i64,
     guest_command: &str,
 ) -> Result<()> {
-    let status = command(contract, state, workspace, generation_id)?
-        .arg(if std::io::stdin().is_terminal() {
-            "-t"
-        } else {
-            "-T"
-        })
-        .arg(HOST_ALIAS)
-        .arg(guest_command)
-        .status()?;
+    let status = command(
+        contract,
+        state,
+        workspace,
+        generation_id,
+        Transport::Session,
+    )?
+    .arg(if std::io::stdin().is_terminal() {
+        "-t"
+    } else {
+        "-T"
+    })
+    .arg(HOST_ALIAS)
+    .arg(guest_command)
+    .status()?;
     if !status.success() {
         return Err(format!("SSH session exited with {status}").into());
     }
     Ok(())
+}
+
+/// Called under the lifecycle lock. The master has a single authenticated
+/// connection to this VM; it exits when the VM stops, without pinning a lease.
+/// Use a short relative control path: OpenSSH appends a random suffix while
+/// binding, which can exceed sun_path even when the VM transport socket fits.
+pub fn ensure_forwards(
+    contract: &Contract,
+    state: &State,
+    workspace: &Workspace,
+    generation_id: i64,
+) -> Result<()> {
+    if contract.port_forwards.is_empty() {
+        return Ok(());
+    }
+    let generation = state.gen_dir(workspace.id, generation_id);
+    let control_path = generation.join(PORT_FORWARD_CONTROL_SOCKET);
+    // SSH runs in the credentials directory, one level below the generation.
+    let socket = Path::new("..").join(PORT_FORWARD_CONTROL_SOCKET);
+    if control_path.exists() {
+        if Command::new("ssh")
+            .args(["-F", "/dev/null", "-S"])
+            .arg(&socket)
+            .current_dir(generation.join(&contract.auth.directory))
+            .args(["-O", "check", HOST_ALIAS])
+            .stderr(Stdio::null())
+            .status()?
+            .success()
+        {
+            return Ok(());
+        }
+        match fs::remove_file(control_path) {
+            Ok(()) => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    // -f waits for all remote binds before returning with ExitOnForwardFailure.
+    let mut master = command(contract, state, workspace, generation_id, Transport::Tunnel)?;
+    master.args(["-M", "-S"]).arg(socket).args([
+        "-fNT",
+        "-o",
+        "ExitOnForwardFailure=yes",
+        "-o",
+        "ServerAliveInterval=15",
+        "-o",
+        "ServerAliveCountMax=2",
+    ]);
+    for forward in &contract.port_forwards {
+        master.arg("-R").arg(format!(
+            "127.0.0.1:{}:127.0.0.1:{}",
+            forward.guest_port, forward.host_port
+        ));
+    }
+    let log = generation.join(PORT_FORWARD_LOG);
+    let status = master
+        .arg(HOST_ALIAS)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(OpenOptions::new().create(true).append(true).open(&log)?)
+        .status()?;
+    if !status.success() {
+        return Err(format!("SSH port forward failed ({status}); see {}", log.display()).into());
+    }
+    Ok(())
+}
+
+enum Transport {
+    Session,
+    Tunnel,
 }
 
 fn command(
@@ -139,18 +223,23 @@ fn command(
     state: &State,
     workspace: &Workspace,
     generation_id: i64,
+    transport: Transport,
 ) -> Result<Command> {
     let mut command = Command::new("ssh");
     let exe = env::current_exe()?;
     let proxy = format!(
         // OpenSSH adds `exec` itself when it invokes the proxy via a shell.
-        "ProxyCommand='{}' proxy {} {} {generation_id}",
+        "ProxyCommand='{}' proxy {} {} {generation_id}{}",
         exe.display()
             .to_string()
             .replace('\'', "'\\''")
             .replace('%', "%%"),
         encode(&state.root),
-        workspace.id
+        workspace.id,
+        match transport {
+            Transport::Session => "",
+            Transport::Tunnel => " --tunnel",
+        }
     );
     command
         .current_dir(
@@ -195,11 +284,17 @@ pub fn ready(
 ) -> Result<()> {
     let end = std::time::Instant::now() + Duration::from_secs(90);
     loop {
-        let probe = command(contract, state, workspace, generation_id)?
-            .args(["-T", HOST_ALIAS, "true"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .output()?;
+        let probe = command(
+            contract,
+            state,
+            workspace,
+            generation_id,
+            Transport::Session,
+        )?
+        .args(["-T", HOST_ALIAS, "true"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .output()?;
         if probe.status.success() {
             return Ok(());
         }

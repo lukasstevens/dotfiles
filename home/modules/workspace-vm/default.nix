@@ -1,7 +1,9 @@
-{ pkgs, lib, ... }:
+{ pkgs, lib, workspaceOutputs, ... }:
 let
   reap = "${pkgs.callPackage ../../../pkgs/workspace-vm/tool.nix {}}/bin/workspace-vm";
+  launchers = workspaceOutputs pkgs.stdenv.hostPlatform.system;
 in lib.mkMerge [
+  { home.packages = [ launchers.workspace-vm launchers.pi-vm ]; }
   (lib.mkIf pkgs.stdenv.isDarwin {
     launchd.agents.workspace-vm-reap = {
       enable = true;

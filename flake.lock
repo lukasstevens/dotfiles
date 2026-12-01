@@ -34,6 +34,22 @@
         "type": "github"
       }
     },
+    "bifrostPkgs": {
+      "locked": {
+        "lastModified": 1795110117,
+        "narHash": "sha256-/GC+9qi5rbc93zhdXPCwxNqKgLVmzgQTyVhOsube6EI=",
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "9cf156af3b25efa92a0e85ea7c56c9294eed1301",
+        "type": "github"
+      },
+      "original": {
+        "owner": "NixOS",
+        "repo": "nixpkgs",
+        "rev": "9cf156af3b25efa92a0e85ea7c56c9294eed1301",
+        "type": "github"
+      }
+    },
     "firefox-addons": {
       "inputs": {
         "nixpkgs": [
@@ -303,6 +319,7 @@
       "inputs": {
         "agent-sandbox": "agent-sandbox",
         "base16": "base16",
+        "bifrostPkgs": "bifrostPkgs",
         "firefox-addons": "firefox-addons",
         "home-manager": "home-manager",
         "meridian": "meridian",

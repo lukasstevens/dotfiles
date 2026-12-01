@@ -32,6 +32,9 @@ pub enum Operation {
     Boot { root: String, workspace_id: i64 },
     #[command(hide = true)]
     Proxy {
+        /// Infrastructure connections do not count as active user sessions.
+        #[arg(long)]
+        tunnel: bool,
         root: String,
         workspace_id: i64,
         generation_id: i64,

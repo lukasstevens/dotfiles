@@ -103,6 +103,7 @@ enum SshTransport {
 struct VmParameters {
     contract: Contract,
     workspace_dir: String,
+    host_home: PathBuf,
     mac_address: String,
     ssh_transport: SshTransport,
 }
@@ -125,6 +126,7 @@ impl VmParameters {
         Ok(Self {
             contract,
             workspace_dir,
+            host_home: PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?),
             mac_address: env::var(MAC_ADDRESS_ENV)?,
             ssh_transport,
         })
@@ -135,9 +137,21 @@ fn device(parameters: &VmParameters, hypervisor: &Path, args: &[String]) -> Resu
     let VmParameters {
         contract,
         workspace_dir,
+        host_home,
         mac_address,
         ssh_transport,
     } = parameters;
+    let mut host_share_dirs = Vec::new();
+    for share in &contract.host_shares {
+        let dir = host_home.join(&share.host_path);
+        // The share must exist at boot even if its owner has not run yet.
+        mkdir(&dir)?;
+        match dir.to_str() {
+            Some(dir) if !dir.contains(',') => host_share_dirs.push(dir.to_owned()),
+            _ => return Err("invalid host share path".into()),
+        }
+    }
+    let mut host_share_matches = vec![0; host_share_dirs.len()];
     let mut cmd = Command::new(hypervisor);
     let auth_disk = format!(
         "virtio-blk,path={}/{}",
@@ -175,6 +189,19 @@ fn device(parameters: &VmParameters, hypervisor: &Path, args: &[String]) -> Resu
                         shares += 1;
                         format!("{name}={workspace_dir}")
                     }
+                    Some((name @ ("path" | "sharedDir"), value)) => {
+                        let host_share = contract
+                            .host_shares
+                            .iter()
+                            .position(|share| share.placeholder == value);
+                        match host_share {
+                            Some(index) => {
+                                host_share_matches[index] += 1;
+                                format!("{name}={}", host_share_dirs[index])
+                            }
+                            None => field.to_owned(),
+                        }
+                    }
                     Some(("mac", value)) if value == contract.device.mac_placeholder => {
                         nics += 1;
                         format!("mac={mac_address}")
@@ -193,7 +220,10 @@ fn device(parameters: &VmParameters, hypervisor: &Path, args: &[String]) -> Resu
         ));
         routes += 1;
     }
-    if (shares, nics, routes) != (1, 1, 1) || (cfg!(target_os = "macos") && !auth_matched) {
+    if (shares, nics, routes) != (1, 1, 1)
+        || host_share_matches.iter().any(|&matches| matches != 1)
+        || (cfg!(target_os = "macos") && !auth_matched)
+    {
         return Err("unexpected hypervisor arguments; refusing to boot".into());
     }
     Err(cmd.exec().into())
@@ -419,6 +449,7 @@ async fn acquire_session(
     lease.lock_shared()?;
     state.clear_idle(workspace.id).await?;
     ssh::ready(contract, state, &workspace, generation_id)?;
+    ssh::ensure_forwards(contract, state, &workspace, generation_id)?;
     drop(lifecycle_lock);
     Ok(LeasedSession {
         workspace,
@@ -485,12 +516,18 @@ async fn dispatch(cli: Cli) -> Result<()> {
             boot(&state, &state.workspace(workspace_id).await?).await
         }
         Operation::Proxy {
+            tunnel,
             root,
             workspace_id,
             generation_id,
         } => {
             let state = State::open(decode(&root)?).await?;
-            ssh::proxy(&state, &state.workspace(workspace_id).await?, generation_id)
+            ssh::proxy(
+                &state,
+                &state.workspace(workspace_id).await?,
+                generation_id,
+                tunnel,
+            )
         }
         Operation::Workspace(action) => {
             let (state, path) = workspace_context(resolve_state_dir(cli.state_dir)?).await?;

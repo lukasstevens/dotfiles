@@ -5,7 +5,7 @@ let
   cd = "cd ${lib.escapeShellArg cfg.workMount} && ";
 in {
   version = 1;
-  inherit (cfg) guestUser sshPort;
+  inherit (cfg) guestUser sshPort portForwards;
   sessionCommand = "exec ${bash} -lc " + lib.escapeShellArg (cd + "exec " + lib.escapeShellArgs cfg.command);
   shellCommand = cd + "exec ${bash} -l";
   auth = {
@@ -17,6 +17,10 @@ in {
     hostKey = "host";
     clientPublicKey = "client.pub";
   };
+  hostShares = lib.imap0 (index: share: {
+    inherit (share) hostPath;
+    placeholder = "/__workspace_vm_host_share_${toString index}__";
+  }) cfg.hostShares;
   device = {
     sharePlaceholder = "/__workspace_vm_cwd__";
     macPlaceholder = "02:00:00:00:00:fe";

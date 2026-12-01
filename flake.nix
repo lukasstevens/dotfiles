@@ -37,6 +37,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
+    # The upstream v2.3.2 flake still uses v1 UI/vendor hashes. Pin the
+    # corrected upstream nixpkgs package without updating the host package set.
+    bifrostPkgs.url = "github:NixOS/nixpkgs/9cf156af3b25efa92a0e85ea7c56c9294eed1301";
+
     meridian.url = "github:rynfar/meridian";
 
     base16.url = "github:SenchoPens/base16.nix";
@@ -77,6 +81,7 @@
               home-manager.nixosModules.home-manager
               ./system/vm/default.nix
               ./system/vm/profiles/pi.nix
+              ./home/modules/bifrost/workspace.nix
               {
                 nixpkgs.overlays = [ inputs.nix-packages.overlays.default ];
                 nix.registry.nixpkgs.flake = nixpkgs;
@@ -85,15 +90,16 @@
             ];
           };
           vm = guest.config.microvm;
-        in {
-          pi-vm-store = vm.storeDisk;
-          pi-vm = host.callPackage ./pkgs/workspace-vm {
-            launcherName = "pi-vm";
-            sessionAlias = "pi";
+          launcher = arguments: host.callPackage ./pkgs/workspace-vm ({
             contract = guest.config.system.build.workspaceContract;
             runner = guest.config.system.build.workspaceRunner;
             storeDisk = vm.storeDisk;
-          };
+          } // arguments);
+        in {
+          pi-vm-store = vm.storeDisk;
+          pi-vm = launcher { launcherName = "pi-vm"; sessionAlias = "pi"; };
+          # The same VM, opening a guest shell unless a subcommand is given.
+          workspace-vm = launcher { defaultAction = "shell"; };
         };
 
       mkHomeManager = { hostname, extraHomeConfigurations }: {
@@ -102,8 +108,8 @@
           useUserPackages = true;
           backupFileExtension = "bak";
           extraSpecialArgs = {
-            inherit nixpkgs username hostname;
-            inherit (inputs) agent-sandbox base16 firefox-addons meridian;
+            inherit nixpkgs username hostname workspaceOutputs;
+            inherit (inputs) agent-sandbox base16 bifrostPkgs firefox-addons meridian;
           };
           users.${username} = {
             home.username = username;

@@ -7,6 +7,7 @@ let
   sshDir = "/run/workspace-ssh";
   host = config.microvm.vmHostPackages;
   darwin = host.stdenv.isDarwin;
+  proto = if darwin then "virtiofs" else "9p";
   exe = if darwin then "vfkit" else "qemu-system-${host.stdenv.hostPlatform.parsed.cpu.name}";
   hypervisor = if darwin then host.vfkit else host.qemu_kvm;
   tool = host.callPackage ../../pkgs/workspace-vm/tool.nix {};
@@ -17,6 +18,26 @@ in {
   options.workspaceVM = {
     guestUser = lib.mkOption { type = lib.types.strMatching "[a-z_][a-z0-9_-]*"; default = "agent"; };
     workMount = lib.mkOption { type = lib.types.strMatching "/.+"; default = "/work"; };
+    portForwards = lib.mkOption {
+      description = "TCP ports on guest loopback forwarded over SSH to host loopback.";
+      default = [];
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          guestPort = lib.mkOption { type = lib.types.port; };
+          hostPort = lib.mkOption { type = lib.types.port; };
+        };
+      });
+    };
+    hostShares = lib.mkOption {
+      description = "Directories below the host home directory mounted read-only in the guest; created if missing.";
+      default = [];
+      type = lib.types.listOf (lib.types.submodule {
+        options = {
+          hostPath = lib.mkOption { type = lib.types.strMatching "[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*"; };
+          guestPath = lib.mkOption { type = lib.types.strMatching "/.+"; };
+        };
+      });
+    };
     sshPort = lib.mkOption { type = lib.types.port; default = 22; };
     command = lib.mkOption { type = lib.types.nonEmptyListOf lib.types.str; };
     packages = lib.mkOption {
@@ -32,6 +53,12 @@ in {
     uid = lib.mkOption { type = lib.types.ints.positive; default = if darwin then 501 else 1000; };
   };
   config = {
+    assertions = [{
+      assertion = let ports = map (f: f.guestPort) cfg.portForwards; in
+        lib.allUnique ports && lib.all (port: port >= 1024 && port != cfg.sshPort) ports
+        && lib.all (f: f.hostPort > 0) cfg.portForwards;
+      message = "workspaceVM.portForwards needs distinct, unprivileged guest ports other than the SSH port and nonzero host ports";
+    }];
     system.build.workspaceContract = contractFile;
     # The pinned microvm.nix vfkit helper sends bare JSON to an HTTP socket.
     # Keep the fix in the runner so manual stop and idle reaping use it alike.
@@ -70,8 +97,12 @@ in {
     };
     # Activation creates the home and initializes the Nix DB. Mount both before
     # activation so neither is accidentally initialized on the temporary root.
-    fileSystems."/home".neededForBoot = true;
-    fileSystems."/nix/var".neededForBoot = true;
+    fileSystems = {
+      "/home".neededForBoot = true;
+      "/nix/var".neededForBoot = true;
+    } // lib.genAttrs ([ authMount ] ++ map (share: share.guestPath) cfg.hostShares) (_: {
+      options = [ "ro" "nosuid" "nodev" "noexec" ];
+    });
     services.openssh = {
       enable = true;
       startWhenNeeded = true;
@@ -105,14 +136,13 @@ in {
         install -m0644 ${authMount}/${contract.auth.clientPublicKey} ${sshDir}/
       '';
     };
-    fileSystems.${authMount}.options = [ "ro" "nosuid" "nodev" "noexec" ];
     microvm = {
       hypervisor = if darwin then "vfkit" else "qemu";
       vfkit.package = lib.mkIf darwin adapter;
       qemu.package = lib.mkIf (!darwin) adapter;
       vcpu = 2;
       mem = 4096;
-      socket = "v.sock";
+      socket = "hv-control.sock";
       storeOnDisk = true;
       writableStoreOverlay = "/nix/.rw-store";
       volumes = [
@@ -123,11 +153,17 @@ in {
       ];
       interfaces = [{ type = "user"; id = contract.device.interfaceId; mac = contract.device.macPlaceholder; }];
       shares = [{
-        proto = if darwin then "virtiofs" else "9p";
+        inherit proto;
         source = contract.device.sharePlaceholder;
         tag = "workspace";
         mountPoint = cfg.workMount;
-      }];
+      }] ++ lib.imap0 (index: share: {
+        inherit proto;
+        source = (builtins.elemAt contract.hostShares index).placeholder;
+        tag = "host${toString index}";
+        mountPoint = share.guestPath;
+        readOnly = true; # Enforced by QEMU; vfkit relies on the read-only guest mount.
+      }) cfg.hostShares;
     };
   };
 }

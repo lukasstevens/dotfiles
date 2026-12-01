@@ -7,6 +7,7 @@ in
   imports = [
     base16.homeManagerModule
     ./modules/alacritty
+    ./modules/bifrost
     ./modules/isabelle
     ./modules/meridian
     ./modules/pi
@@ -14,6 +15,8 @@ in
     ./modules/vim
     ./modules/zsh
   ];
+
+  services.bifrost.enable = true;
 
   programs.pi = {
     enable = true;
