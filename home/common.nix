@@ -116,6 +116,7 @@ in
         ublock-origin
         umatrix
         keepassxc-browser
+        violentmonkey
       ];
     };
   };

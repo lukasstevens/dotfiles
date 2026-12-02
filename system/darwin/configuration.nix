@@ -92,10 +92,9 @@ in
 
   homebrew = {
     enable = true;
-    # Docker Desktop needs its VM; Karabiner needs its privileged installer;
-    # Nextcloud's Nix package currently supports Linux only.
     casks = [
-      "docker"
+      "docker-desktop"
+      "firefox"
       "karabiner-elements"
       "nextcloud"
     ];

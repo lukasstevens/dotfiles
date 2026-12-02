@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ pkgs, lib, ... }:
 {
   services.meridian.enable = true;
 
@@ -10,6 +10,9 @@
     "/opt/homebrew/bin"
   ];
 
+  # Darwin uses the homebrew cask 
+  programs.firefox.package = lib.mkForce null;
+
   home.file.".latexmkrc".text = "$pdf_previewer = 'open %S';\n";
 
   programs.zsh.shellAliases = {
@@ -19,5 +22,7 @@
   };
 
   # Matches the application path used by skhd in darwin/configuration.nix.
-  targets.darwin.linkApps.enable = true;
+  # Copies instead of store links, so that Spotlight indexes the applications.
+  targets.darwin.copyApps.enable = true;
+  targets.darwin.linkApps.enable = false;
 }
