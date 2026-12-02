@@ -4,7 +4,10 @@ let
   activation = "home-manager-${utils.escapeSystemdPath user}.service";
 in {
   workspaceVM.command = [ "pi" ];
-  workspaceVM.packages = [ pkgs.git pkgs.gnutar ];
+  workspaceVM.packages = with pkgs; [
+    curl diffutils fd file findutils gawk git gnugrep gnupatch gnused gnutar gzip jq less
+    perl procps python3 ripgrep tree unzip wget which xz zip zstd
+  ];
   home-manager = {
     useGlobalPkgs = true;
     useUserPackages = true;
