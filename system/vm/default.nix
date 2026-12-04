@@ -83,6 +83,8 @@ in {
     nix.enable = true;
     nix.settings.experimental-features = [ "nix-command" "flakes" ];
     nix.settings.build-dir = "/nix/.rw-store/build";
+    # /tmp is a disk volume so that temporary files do not consume guest memory.
+    boot.tmp.cleanOnBoot = true;
     systemd.tmpfiles.rules = [ "d /nix/.rw-store/build 0755 root root -" ];
     environment.systemPackages = cfg.packages;
     environment.sessionVariables = cfg.environment;
@@ -148,7 +150,13 @@ in {
       volumes = [
         { image = "upper.img"; mountPoint = "/nix/.rw-store"; size = 16384; }
         { image = "nix-state.img"; mountPoint = "/nix/var"; size = 512; }
-        { image = "home.img"; mountPoint = "/home"; size = 2048; }
+        # Sparse images: sizes are ceilings, not reservations on the host.
+        # The launcher runs each generation in a subdirectory of the workspace
+        # state directory. Home lives one level up so that it outlives guest
+        # rebuilds, as does /tmp, which is emptied at boot and so need not be
+        # recreated; the other images belong to one guest store.
+        { image = "../home.img"; mountPoint = "/home"; size = 32768; }
+        { image = "../tmp.img"; mountPoint = "/tmp"; size = 16384; }
         { image = "${contract.auth.directory}/${contract.auth.image}"; mountPoint = authMount; autoCreate = false; readOnly = true; inherit (contract.auth) fsType; size = contract.auth.sizeMiB; }
       ];
       interfaces = [{ type = "user"; id = contract.device.interfaceId; mac = contract.device.macPlaceholder; }];

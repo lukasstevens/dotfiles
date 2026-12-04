@@ -4,12 +4,20 @@ use sqlx::{
     SqlitePool,
 };
 
+/// Per-workspace replacements for the profile's VM size; `None` keeps it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Resources {
+    pub cpus: Option<u32>,
+    pub memory_mib: Option<u32>,
+}
+
 #[derive(Debug)]
 pub struct Workspace {
     pub id: i64,
     pub path: String,
     pub mac: String,
     pub port: u16,
+    pub resources: Resources,
 }
 
 pub struct Generation {
@@ -122,7 +130,7 @@ impl State {
 
     pub async fn workspace(&self, workspace_id: i64) -> Result<Workspace> {
         let row = sqlx::query!(
-            "SELECT path, mac, port FROM workspace WHERE id=?",
+            "SELECT path, mac, port, cpus, memory_mib FROM workspace WHERE id=?",
             workspace_id
         )
         .fetch_one(&self.db)
@@ -138,13 +146,31 @@ impl State {
             path: row.path,
             mac: format!("02:{}", octets.join(":")),
             port: row.port.unwrap_or(0).try_into()?,
+            resources: Resources {
+                cpus: row.cpus.map(u32::try_from).transpose()?,
+                memory_mib: row.memory_mib.map(u32::try_from).transpose()?,
+            },
         })
+    }
+
+    pub async fn set_resources(&self, workspace_id: i64, resources: Resources) -> Result<()> {
+        sqlx::query!(
+            "UPDATE workspace SET cpus=?,memory_mib=? WHERE id=?",
+            resources.cpus,
+            resources.memory_mib,
+            workspace_id
+        )
+        .execute(&self.db)
+        .await?;
+        Ok(())
     }
 
     pub fn dir(&self, workspace_id: i64) -> PathBuf {
         self.root.join(format!("w{workspace_id}"))
     }
 
+    // The VM profile relies on this nesting to keep images that outlive a
+    // generation, such as the guest home, in the workspace directory.
     pub fn gen_dir(&self, workspace_id: i64, generation_id: i64) -> PathBuf {
         self.dir(workspace_id).join(format!("g{generation_id}"))
     }

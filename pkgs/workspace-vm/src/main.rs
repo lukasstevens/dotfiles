@@ -1,13 +1,13 @@
 mod cli;
 mod contract;
 use clap::Parser;
-use cli::{Action, Cli, Operation};
+use cli::{Action, Cli, Operation, Override};
 use contract::Contract;
 mod service;
 mod ssh;
 mod state;
 use service::Job;
-use state::{State, Workspace};
+use state::{Resources, State, Workspace};
 use std::{
     env,
     error::Error,
@@ -29,6 +29,9 @@ const TOOL_SEARCH_PATH: &str = env!("WORKSPACE_VM_PATH");
 const WORKSPACE_DIR_ENV: &str = "WORKSPACE_VM_CWD";
 const MAC_ADDRESS_ENV: &str = "WORKSPACE_VM_MAC";
 const HOST_PORT_ENV: &str = "WORKSPACE_VM_PORT";
+// Set only for workspaces that override the profile's VM size.
+const CPU_COUNT_ENV: &str = "WORKSPACE_VM_CPUS";
+const MEMORY_MIB_ENV: &str = "WORKSPACE_VM_MEMORY_MIB";
 
 const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(45);
 
@@ -106,6 +109,7 @@ struct VmParameters {
     host_home: PathBuf,
     mac_address: String,
     ssh_transport: SshTransport,
+    resources: Resources,
 }
 
 impl VmParameters {
@@ -129,6 +133,16 @@ impl VmParameters {
             host_home: PathBuf::from(env::var_os("HOME").ok_or("HOME is not set")?),
             mac_address: env::var(MAC_ADDRESS_ENV)?,
             ssh_transport,
+            resources: Resources {
+                cpus: env::var(CPU_COUNT_ENV)
+                    .ok()
+                    .map(|n| n.parse())
+                    .transpose()?,
+                memory_mib: env::var(MEMORY_MIB_ENV)
+                    .ok()
+                    .map(|n| n.parse())
+                    .transpose()?,
+            },
         })
     }
 }
@@ -140,6 +154,7 @@ fn device(parameters: &VmParameters, hypervisor: &Path, args: &[String]) -> Resu
         host_home,
         mac_address,
         ssh_transport,
+        resources,
     } = parameters;
     let mut host_share_dirs = Vec::new();
     for share in &contract.host_shares {
@@ -160,7 +175,31 @@ fn device(parameters: &VmParameters, hypervisor: &Path, args: &[String]) -> Resu
     let interface = format!("user,id={}", contract.device.interface_id);
     let (mut shares, mut nics, mut routes) = (0, 0, 0);
     let mut auth_matched = false;
+    let (mut cpu_matches, mut memory_matches) = (0, 0);
+    let mut preceding_arg = "";
     for arg in args {
+        // vfkit takes "--cpus N --memory MiB"; QEMU takes "-smp N -m <MiB>M".
+        let option = std::mem::replace(&mut preceding_arg, arg);
+        if let (Some(cpus), "--cpus" | "-smp") = (resources.cpus, option) {
+            cmd.arg(cpus.to_string());
+            cpu_matches += 1;
+            continue;
+        }
+        if let Some(memory_mib) = resources.memory_mib {
+            let plain_mib = arg
+                .strip_suffix('M')
+                .is_some_and(|number| number.bytes().all(|b| b.is_ascii_digit()));
+            let replacement = match option {
+                "--memory" => Some(memory_mib.to_string()),
+                "-m" if plain_mib => Some(format!("{memory_mib}M")),
+                _ => None,
+            };
+            if let Some(replacement) = replacement {
+                cmd.arg(replacement);
+                memory_matches += 1;
+                continue;
+            }
+        }
         if cfg!(target_os = "macos") && arg == "virtio-serial,stdio" {
             cmd.arg("virtio-serial,logFilePath=boot.log");
             continue;
@@ -222,6 +261,8 @@ fn device(parameters: &VmParameters, hypervisor: &Path, args: &[String]) -> Resu
     }
     if (shares, nics, routes) != (1, 1, 1)
         || host_share_matches.iter().any(|&matches| matches != 1)
+        || cpu_matches != usize::from(resources.cpus.is_some())
+        || memory_matches != usize::from(resources.memory_mib.is_some())
         || (cfg!(target_os = "macos") && !auth_matched)
     {
         return Err("unexpected hypervisor arguments; refusing to boot".into());
@@ -238,13 +279,19 @@ async fn boot(state: &State, workspace: &Workspace) -> Result<()> {
     if generation_dir.join(ssh::SOCKET_NAME).exists() {
         fs::remove_file(generation_dir.join(ssh::SOCKET_NAME))?;
     }
-    Err(Command::new(generation_dir.join("runner/bin/microvm-run"))
+    let mut runner = Command::new(generation_dir.join("runner/bin/microvm-run"));
+    runner
         .current_dir(generation_dir)
         .env(WORKSPACE_DIR_ENV, &workspace.path)
         .env(MAC_ADDRESS_ENV, &workspace.mac)
-        .env(HOST_PORT_ENV, workspace.port.to_string())
-        .exec()
-        .into())
+        .env(HOST_PORT_ENV, workspace.port.to_string());
+    if let Some(cpus) = workspace.resources.cpus {
+        runner.env(CPU_COUNT_ENV, cpus.to_string());
+    }
+    if let Some(memory_mib) = workspace.resources.memory_mib {
+        runner.env(MEMORY_MIB_ENV, memory_mib.to_string());
+    }
+    Err(runner.exec().into())
 }
 
 /// The returned file holds the exclusive lock until dropped.
@@ -391,7 +438,14 @@ async fn manage(state: &State, path: &str, action: ManagementAction) -> Result<(
                 ServiceState::Stopped => "stopped",
                 ServiceState::Running(_) => "running",
             };
-            println!("{label}\t{}\t{path}", locked.workspace.mac);
+            let Resources { cpus, memory_mib } = locked.workspace.resources;
+            let or_default = |value: Option<String>| value.unwrap_or("default".into());
+            println!(
+                "{label}\t{}\tcpus={}\tmemory={}\t{path}",
+                locked.workspace.mac,
+                or_default(cpus.map(|count| count.to_string())),
+                or_default(memory_mib.map(|mib| format!("{mib}M"))),
+            );
             return Ok(());
         }
         (ManagementAction::Stop, ObservedVm::Created(locked, service)) => {
@@ -425,11 +479,24 @@ async fn acquire_session(
     contract: &Contract,
     runner: &str,
     store: &str,
+    requested_cpus: Option<Override>,
+    requested_memory: Option<Override>,
 ) -> Result<LeasedSession> {
     let workspace = state.ensure(path).await?;
     let (locked, service) = LockedWorkspace::observe(state, workspace).await?;
+    let resources = Resources {
+        cpus: Override::apply(requested_cpus, locked.workspace.resources.cpus),
+        memory_mib: Override::apply(requested_memory, locked.workspace.resources.memory_mib),
+    };
+    let resources_changed = resources != locked.workspace.resources;
     let generation_id = match service {
         ServiceState::Running(generation) => {
+            if resources_changed {
+                return Err(
+                    "CPU or memory setting changed: stop this workspace before starting it with the new values"
+                        .into(),
+                );
+            }
             if generation.runner != runner || generation.store != store {
                 return Err(
                     "profile changed: stop this workspace before starting the new generation"
@@ -438,7 +505,17 @@ async fn acquire_session(
             }
             generation.id
         }
-        ServiceState::Stopped => start_generation(state, &locked, contract, runner, store).await?,
+        ServiceState::Stopped => {
+            if resources_changed {
+                let host_cpus = std::thread::available_parallelism()?.get();
+                if resources.cpus.is_some_and(|cpus| cpus as usize > host_cpus) {
+                    return Err(format!("this host has only {host_cpus} CPUs").into());
+                }
+                // The service reads the stored values when it boots the VM.
+                state.set_resources(locked.workspace.id, resources).await?;
+            }
+            start_generation(state, &locked, contract, runner, store).await?
+        }
     };
     let LockedWorkspace {
         workspace,
@@ -531,6 +608,11 @@ async fn dispatch(cli: Cli) -> Result<()> {
         }
         Operation::Workspace(action) => {
             let (state, path) = workspace_context(resolve_state_dir(cli.state_dir)?).await?;
+            if matches!(action, Action::Status | Action::Stop)
+                && (cli.cpus.is_some() || cli.memory.is_some())
+            {
+                return Err("--cpus and --memory apply only when starting a session".into());
+            }
             let select_command: fn(&Contract) -> &str = match action {
                 Action::Status => return manage(&state, &path, ManagementAction::Status).await,
                 Action::Stop => return manage(&state, &path, ManagementAction::Stop).await,
@@ -547,6 +629,8 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 &contract,
                 &cli.runner.ok_or("missing VM runner")?,
                 &cli.store.ok_or("missing guest store")?,
+                cli.cpus,
+                cli.memory,
             )
             .await?;
             let result = ssh::run_session(

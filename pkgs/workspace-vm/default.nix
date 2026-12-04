@@ -6,8 +6,8 @@ writeShellScriptBin launcherName ''
   prefix=()
   while (( $# )); do
     case "$1" in
-      --state-dir) (( $# >= 2 )) || break; prefix+=("$1" "$2"); shift 2 ;;
-      --state-dir=*) prefix+=("$1"); shift ;;
+      --state-dir|--cpus|--memory) (( $# >= 2 )) || break; prefix+=("$1" "$2"); shift 2 ;;
+      --state-dir=*|--cpus=*|--memory=*) prefix+=("$1"); shift ;;
       ${lib.optionalString (sessionAlias != null) ''
         ${lib.escapeShellArg sessionAlias}) shift; set -- session "$@"; break ;;
       ''}
