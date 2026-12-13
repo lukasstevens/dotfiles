@@ -77,7 +77,7 @@ in {
     enable = lib.mkEnableOption "the host-local Bifrost gateway and ChatGPT subscription adapter";
     package = lib.mkOption {
       type = lib.types.package;
-      default = if pkgs.stdenv.isDarwin then packages.bifrost.overrideAttrs (old: {
+      default = if pkgs.stdenv.hostPlatform.isDarwin then packages.bifrost.overrideAttrs (old: {
         meta = old.meta // { platforms = old.meta.platforms ++ [ "aarch64-darwin" ]; };
       }) else packages.bifrost;
       description = "Bifrost gateway executable for the host.";
@@ -85,11 +85,11 @@ in {
   };
   config = lib.mkIf cfg.enable {
     home.packages = [ login ];
-    launchd.agents = lib.mkIf pkgs.stdenv.isDarwin (lib.mapAttrs (_: program: {
+    launchd.agents = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin (lib.mapAttrs (_: program: {
       enable = true;
       config = { ProgramArguments = [ "${program}" ]; RunAtLoad = true; KeepAlive = true; ThrottleInterval = 10; };
     }) services);
-    systemd.user.services = lib.mkIf pkgs.stdenv.isLinux (lib.mapAttrs (name: program: {
+    systemd.user.services = lib.mkIf pkgs.stdenv.hostPlatform.isLinux (lib.mapAttrs (name: program: {
       Unit.Description = "Host ${name} service";
       Service = { ExecStart = "${program}"; Restart = "on-failure"; RestartSec = 10; };
       Install.WantedBy = [ "default.target" ];

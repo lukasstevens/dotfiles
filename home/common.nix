@@ -31,7 +31,7 @@ in
 
     dmtx-utils
     imagemagick
-    texlive.combined.scheme-full
+    texliveFull
 
     # Desktop applications supported on both Linux and macOS.
     desktopPkgs.keepassxc

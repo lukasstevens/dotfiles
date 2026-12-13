@@ -111,11 +111,11 @@
   services.avahi = {
     enable = true;
     nssmdns4 = true;
-    publish = {
-      enable = true;
-      addresses = true;
-      workstation = true;
-      userServices = true;
+    # Renamed from services.avahi.publish.* in NixOS 26.11.
+    settings.publish = {
+      publish-addresses = true;
+      publish-workstation = true;
+      disable-user-service-publishing = false;
     };
   };
 

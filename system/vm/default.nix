@@ -6,7 +6,7 @@ let
   authMount = "/run/workspace-auth";
   sshDir = "/run/workspace-ssh";
   host = config.microvm.vmHostPackages;
-  darwin = host.stdenv.isDarwin;
+  darwin = host.stdenv.hostPlatform.isDarwin;
   proto = if darwin then "virtiofs" else "9p";
   exe = if darwin then "vfkit" else "qemu-system-${host.stdenv.hostPlatform.parsed.cpu.name}";
   hypervisor = if darwin then host.vfkit else host.qemu_kvm;

@@ -16,7 +16,7 @@ rustPlatform.buildRustPackage {
   buildInputs = [ sqlite ];
   env = {
     LIBSQLITE3_SYS_USE_PKG_CONFIG = "1";
-    WORKSPACE_VM_PATH = lib.makeBinPath ([ coreutils bash openssh e2fsprogs nix ] ++ lib.optional stdenv.isLinux systemd)
-      + lib.optionalString stdenv.isDarwin ":/usr/bin:/bin:/usr/sbin:/sbin";
+    WORKSPACE_VM_PATH = lib.makeBinPath ([ coreutils bash openssh e2fsprogs nix ] ++ lib.optional stdenv.hostPlatform.isLinux systemd)
+      + lib.optionalString stdenv.hostPlatform.isDarwin ":/usr/bin:/bin:/usr/sbin:/sbin";
   };
 }

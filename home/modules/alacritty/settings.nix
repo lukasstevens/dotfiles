@@ -7,7 +7,7 @@
       x = 2;
       y = 2;
     };
-    decorations = lib.mkIf pkgs.stdenv.isLinux "Full";
+    decorations = lib.mkIf pkgs.stdenv.hostPlatform.isLinux "Full";
   };
   
   scrolling = {

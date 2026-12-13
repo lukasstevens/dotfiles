@@ -88,7 +88,7 @@
 
   qt = {
     enable = true;
-    platformTheme.name = "gtk";
+    platformTheme.name = "gtk3";
   };
 
   programs.firefox.configPath = ".mozilla/firefox";

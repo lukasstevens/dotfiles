@@ -4,7 +4,7 @@
   inputs = {
     self.submodules = true;
 
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
 
     nix-packages = {
@@ -18,12 +18,12 @@
     };
 
     home-manager = {
-      url = "github:nix-community/home-manager/release-26.05";
+      url = "github:nix-community/home-manager/release-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
     nix-darwin = {
-      url = "github:nix-darwin/nix-darwin/nix-darwin-26.05";
+      url = "github:nix-darwin/nix-darwin/nix-darwin-26.11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -73,7 +73,7 @@
       workspaceOutputs = hostSystem:
         let
           host = nixpkgs.legacyPackages.${hostSystem};
-          system = if host.stdenv.isDarwin then "aarch64-linux" else hostSystem;
+          system = if host.stdenv.hostPlatform.isDarwin then "aarch64-linux" else hostSystem;
           guest = nixpkgs.lib.nixosSystem {
             inherit system;
             modules = [
@@ -151,7 +151,7 @@
       packages = nixpkgs.lib.genAttrs [ "aarch64-darwin" "aarch64-linux" "x86_64-linux" ] workspaceOutputs;
 
       devShells = nixpkgs.lib.genAttrs
-        [ "x86_64-linux" "aarch64-linux" "x86_64-darwin" "aarch64-darwin" ]
+        [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ]
         (system:
           let
             pkgs = import nixpkgs {
