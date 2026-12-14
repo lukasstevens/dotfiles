@@ -27,6 +27,11 @@ in {
       defaultText = lib.literalExpression "config.services.meridian.enable or false";
       description = "Enable Pi's Meridian integration, including in pi-sandboxed when installed.";
     };
+    providers = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.attrsOf lib.types.anything);
+      default = {};
+      description = "Provider overrides written to ~/.pi/agent/models.json (managed file if non-empty).";
+    };
     isabelle.enable = lib.mkEnableOption "Isabelle skills, MCP server and PIDE AI CLI for non-sandboxed Pi";
     isabelle.port = lib.mkOption {
       type = lib.types.port;
@@ -45,6 +50,9 @@ in {
     home.file = lib.mkMerge [
       (lib.mkIf cfg.isabelle.enable {
         ".pi/agent/skills/isabelle-pide-ai".source = isabelle.pideAi.skills;
+      })
+      (lib.mkIf (cfg.providers != {}) {
+        ".pi/agent/models.json".text = builtins.toJSON { inherit (cfg) providers; };
       })
       (lib.mkIf cfg.meridian.enable {
         ".pi/agent/extensions/meridian-session-affinity.ts".source = ./meridian-session-affinity.ts;

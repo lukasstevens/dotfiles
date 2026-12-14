@@ -81,7 +81,6 @@
               home-manager.nixosModules.home-manager
               ./system/vm/default.nix
               ./system/vm/profiles/pi.nix
-              ./home/modules/bifrost/workspace.nix
               {
                 nixpkgs.overlays = [ inputs.nix-packages.overlays.default ];
                 nix.registry.nixpkgs.flake = nixpkgs;

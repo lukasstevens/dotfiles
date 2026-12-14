@@ -148,15 +148,15 @@ in {
       storeOnDisk = true;
       writableStoreOverlay = "/nix/.rw-store";
       volumes = [
-        { image = "upper.img"; mountPoint = "/nix/.rw-store"; size = 16384; }
-        { image = "nix-state.img"; mountPoint = "/nix/var"; size = 512; }
+        { image = "nix-store-overlay.img"; label = "nix-store-overlay"; mountPoint = "/nix/.rw-store"; size = 16384; }
+        { image = "nix-state.img"; label = "nix-state"; mountPoint = "/nix/var"; size = 512; }
         # Sparse images: sizes are ceilings, not reservations on the host.
         # The launcher runs each generation in a subdirectory of the workspace
         # state directory. Home lives one level up so that it outlives guest
         # rebuilds, as does /tmp, which is emptied at boot and so need not be
         # recreated; the other images belong to one guest store.
-        { image = "../home.img"; mountPoint = "/home"; size = 32768; }
-        { image = "../tmp.img"; mountPoint = "/tmp"; size = 16384; }
+        { image = "../home.img"; label = "home"; mountPoint = "/home"; size = 32768; }
+        { image = "../tmp.img"; label = "tmp"; mountPoint = "/tmp"; size = 16384; }
         { image = "${contract.auth.directory}/${contract.auth.image}"; mountPoint = authMount; autoCreate = false; readOnly = true; inherit (contract.auth) fsType; size = contract.auth.sizeMiB; }
       ];
       interfaces = [{ type = "user"; id = contract.device.interfaceId; mac = contract.device.macPlaceholder; }];
