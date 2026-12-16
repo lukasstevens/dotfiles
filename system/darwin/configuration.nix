@@ -65,7 +65,7 @@ in
         hostName = "rosetta-builder-heavy"; 
         protocol = "ssh-ng";
         systems = [ "aarch64-linux" "x86_64-linux" ];
-        maxJobs = 2;
+        maxJobs = 1;
         supportedFeatures = [ "big-parallel" ];
         mandatoryFeatures = [ "big-parallel" ];
       }
